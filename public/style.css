@@ -1,0 +1,129 @@
+/* Shared styles for the host and player screens (RTL, mobile-first). */
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  font-family: 'Cairo', 'Tajawal', 'Segoe UI', Tahoma, sans-serif;
+  color: #fff;
+  text-align: right;
+  background: linear-gradient(160deg, #5b2a9d 0%, #a23bb5 55%, #f0668a 100%);
+  background-attachment: fixed;
+}
+
+#app {
+  max-width: 520px;
+  margin: 0 auto;
+  padding: 20px 16px 40px;
+}
+body.host #app { max-width: 980px; padding: 28px 24px 48px; }
+
+h1 { font-size: 1.9rem; margin: 8px 0 16px; text-align: center; }
+h2 { font-size: 1.3rem; margin: 0 0 12px; }
+p { margin: 8px 0; line-height: 1.7; }
+.center { text-align: center; }
+.muted { opacity: 0.85; }
+.big-emoji { font-size: 4rem; text-align: center; margin: 24px 0 8px; }
+
+.card {
+  background: rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 20px;
+  padding: 18px;
+  margin-bottom: 16px;
+}
+
+.question {
+  font-size: 1.7rem;
+  font-weight: 800;
+  line-height: 1.6;
+  text-align: center;
+  margin: 8px 0 18px;
+}
+body.host .question { font-size: 3rem; margin: 24px 0 30px; }
+
+/* Forms and buttons */
+label { display: block; font-weight: 700; margin: 12px 0 6px; }
+input {
+  width: 100%;
+  padding: 14px 16px;
+  font: inherit;
+  font-size: 1.2rem;
+  border: 0;
+  border-radius: 14px;
+  background: #fff;
+  color: #2b1450;
+  text-align: right;
+}
+button {
+  display: block;
+  width: 100%;
+  min-height: 62px;
+  margin-top: 14px;
+  padding: 12px 18px;
+  font: inherit;
+  font-size: 1.35rem;
+  font-weight: 800;
+  color: #2b1450;
+  background: #ffd23f;
+  border: 0;
+  border-radius: 18px;
+  box-shadow: 0 5px 0 rgba(0, 0, 0, 0.25);
+  cursor: pointer;
+}
+button:active { transform: translateY(3px); box-shadow: 0 2px 0 rgba(0, 0, 0, 0.25); }
+button:disabled { opacity: 0.45; cursor: not-allowed; }
+body.host button { max-width: 360px; margin: 24px auto 0; }
+.error { color: #ffe08a; font-weight: 700; min-height: 1.7em; }
+
+/* One colour per player (vote buttons, chips, bars) */
+.c0 { background: #ff6b6b; color: #fff; }
+.c1 { background: #4ecdc4; color: #10332f; }
+.c2 { background: #ffd23f; color: #2b1450; }
+.c3 { background: #6c8cff; color: #fff; }
+.c4 { background: #ff9f43; color: #3a1d00; }
+.c5 { background: #7bed9f; color: #0f3a1e; }
+
+/* Player chips */
+.chips { display: flex; flex-wrap: wrap; gap: 10px; }
+.chip { padding: 8px 18px; border-radius: 999px; font-weight: 700; font-size: 1.15rem; }
+.chip.off { opacity: 0.45; }
+
+/* Host lobby */
+.join { display: flex; flex-wrap: wrap; gap: 24px; align-items: center; justify-content: center; }
+.join img { width: 220px; height: 220px; border-radius: 16px; background: #fff; padding: 8px; }
+.join-info { flex: 1; min-width: 260px; }
+.url {
+  direction: ltr;
+  text-align: center;
+  font-size: 1.5rem;
+  font-weight: 800;
+  background: rgba(0, 0, 0, 0.25);
+  border-radius: 12px;
+  padding: 8px 12px;
+  word-break: break-all;
+}
+.code {
+  direction: ltr;
+  text-align: center;
+  font-size: 4rem;
+  font-weight: 900;
+  letter-spacing: 0.25em;
+  color: #ffd23f;
+  line-height: 1.3;
+}
+.counter { font-size: 1.8rem; font-weight: 800; text-align: center; margin: 12px 0 20px; }
+
+/* Result bars */
+.bar-row { display: flex; align-items: center; gap: 12px; margin: 12px 0; }
+.bar-name { width: 150px; font-size: 1.4rem; font-weight: 800; flex-shrink: 0; }
+.bar-track { flex: 1; height: 44px; background: rgba(0, 0, 0, 0.22); border-radius: 12px; overflow: hidden; }
+.bar-fill { height: 100%; min-width: 6px; border-radius: 12px; transition: width 0.6s ease; }
+.bar-count { width: 44px; font-size: 1.6rem; font-weight: 900; text-align: center; flex-shrink: 0; }
+.bar-row.winner .bar-name { color: #ffd23f; }
+.bar-row.winner .bar-track { outline: 3px solid #ffd23f; }
+.winner-line { font-size: 1.6rem; font-weight: 800; text-align: center; color: #ffd23f; margin: 18px 0 0; }
+
+/* Final summary */
+.summary-name { font-size: 1.5rem; font-weight: 900; color: #ffd23f; }
+.summary-titles { font-size: 1.25rem; }

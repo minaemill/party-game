@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>مين أكتر واحد...؟</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;700;900&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div id="app"></div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script>
+    const socket = io();
+    const app = document.getElementById('app');
+
+    // A random id per device lets the same phone reclaim its name after a refresh.
+    let deviceId = localStorage.getItem('deviceId');
+    if (!deviceId) {
+      deviceId = Math.random().toString(36).slice(2) + Date.now().toString(36);
+      localStorage.setItem('deviceId', deviceId);
+    }
+    const urlCode = new URLSearchParams(location.search).get('room') || '';
+    let session = JSON.parse(localStorage.getItem('session') || 'null'); // { code, name }
+    if (session && urlCode && session.code !== urlCode) session = null; // scanned a new room
+
+    function el(tag, cls, text, children) {
+      const node = document.createElement(tag);
+      if (cls) node.className = cls;
+      if (text != null) node.textContent = text;
+      for (const child of children || []) node.appendChild(child);
+      return node;
+    }
+
+    function join(code, name) {
+      socket.emit('player:join', { code, name, id: deviceId }, (res) => {
+        if (res.ok) {
+          session = { code, name };
+          localStorage.setItem('session', JSON.stringify(session));
+        } else {
+          session = null;
+          localStorage.removeItem('session');
+          showJoin(res.error, code, name);
+        }
+      });
+    }
+
+    function showJoin(error, code, name) {
+      const codeInput = el('input');
+      codeInput.inputMode = 'numeric';
+      codeInput.maxLength = 4;
+      codeInput.value = code || urlCode;
+      const nameInput = el('input');
+      nameInput.maxLength = 20;
+      nameInput.value = name || '';
+      const button = el('button', null, 'ادخل');
+      button.onclick = () => join(codeInput.value.trim(), nameInput.value.trim());
+      app.replaceChildren(
+        el('h1', null, 'مين أكتر واحد...؟ 🎉'),
+        el('div', 'card', null, [
+          el('label', null, 'كود الأوضة'), codeInput,
+          el('label', null, 'اسمك'), nameInput,
+          el('p', 'error', error || ''),
+          button,
+        ]));
+    }
+
+    // (Re)join automatically whenever the connection comes back.
+    socket.on('connect', () => {
+      if (session) join(session.code, session.name);
+      else showJoin();
+    });
+
+    socket.on('state', (s) => app.replaceChildren(...screens[s.phase](s)));
+
+    const screens = {
+      lobby: (s) => [
+        el('div', 'big-emoji', '👋'),
+        el('h1', null, 'أهلاً يا ' + s.name),
+        el('p', 'center', 'استنى شوية لحد ما اللعبة تبدأ...'),
+        el('p', 'center muted', 'عدد اللاعبين دلوقتي: ' + s.playerCount),
+      ],
+
+      question(s) {
+        const head = [
+          el('p', 'center muted', 'سؤال ' + s.number + ' من ' + s.total),
+          el('div', 'question', s.question),
+        ];
+        if (s.voted) {
+          return [...head, el('div', 'big-emoji', '✅'), el('p', 'center', 'صوتك وصل! مستنيين الباقي...')];
+        }
+        const buttons = s.options.map((name, i) => {
+          const b = el('button', 'c' + (i % 6), name);
+          b.onclick = () => socket.emit('player:vote', name);
+          return b;
+        });
+        return [...head, ...buttons];
+      },
+
+      results: (s) => [
+        el('p', 'center muted', 'سؤال ' + s.number + ' من ' + s.total),
+        el('div', 'question', s.question),
+        el('div', 'big-emoji', '👀'),
+        el('p', 'center', 'بصّوا على الشاشة الكبيرة!'),
+      ],
+
+      final: () => [
+        el('div', 'big-emoji', '🎉'),
+        el('h1', null, 'خلصت اللعبة'),
+        el('p', 'center', 'شكراً إنكم لعبتوا! شوفوا الألقاب على الشاشة الكبيرة.'),
+      ],
+    };
+  </script>
+</body>
+</html>
