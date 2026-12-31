@@ -5,27 +5,18 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>مين أكتر واحد...؟ - الشاشة الرئيسية</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;700;900&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;700;900&family=Lalezar&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/style.css">
 </head>
 <body class="host">
   <div id="app"><p class="center">ثواني...</p></div>
 
   <script src="/socket.io/socket.io.js"></script>
+  <script src="/common.js"></script>
   <script>
     const socket = io();
     const app = document.getElementById('app');
     let info = null; // { code, url, qr } from the server
-    let colors = {}; // player name -> colour class
-
-    // Small DOM helper: el('div', 'card', 'text', [children])
-    function el(tag, cls, text, children) {
-      const node = document.createElement(tag);
-      if (cls) node.className = cls;
-      if (text != null) node.textContent = text;
-      for (const child of children || []) node.appendChild(child);
-      return node;
-    }
 
     // Create the room (or re-attach to it after a refresh / reconnect).
     socket.on('connect', () => {
@@ -40,14 +31,43 @@
 
     socket.on('state', (s) => {
       if (!info) return;
-      s.players.forEach((p, i) => (colors[p.name] = 'c' + (i % 6)));
-      app.replaceChildren(...screens[s.phase](s));
+      const fresh = show(app, s.phase + s.number, screens[s.phase](s));
+      if (fresh && (s.phase === 'results' || s.phase === 'final')) confetti();
     });
 
+    // Player chips. `mark` shows who has voted; every chip has a remove button.
     function chips(players, mark) {
-      return el('div', 'chips', null, players.map((p) =>
-        el('span', 'chip ' + colors[p.name] + (p.connected ? '' : ' off'),
-          p.name + (mark && p.voted ? ' ✅' : '') + (p.connected ? '' : ' (فصل)'))));
+      return el('div', 'chips', null, players.map((p) => {
+        const kick = el('button', 'kick', '✕');
+        kick.title = 'طلّعه من اللعبة';
+        kick.onclick = () => ask('تطلّع ' + p.name + ' من اللعبة؟', () => socket.emit('host:kick', p.name));
+        return el('span', 'chip' + (p.connected ? '' : ' off') + (mark && !p.voted ? ' waiting' : ''), null, [
+          avatar(p.avatar),
+          el('span', null, p.name + (p.connected ? '' : ' (فصل)')),
+          mark ? el('span', null, p.voted ? '✅' : '⏳') : null,
+          kick,
+        ]);
+      }));
+    }
+
+    function newGame() {
+      ask('تقفل اللعبة دي وتفتح لعبة جديدة بكود جديد؟', () => {
+        socket.emit('host:close', () => {
+          sessionStorage.removeItem('hostCode');
+          location.reload();
+        });
+      });
+    }
+
+    // Small host buttons under the game screens.
+    function controls(inGame) {
+      const restart = el('button', 'ghost', '🔄 ابدأ من الأول');
+      restart.onclick = () => ask('تبدأ اللعبة من الأول بنفس اللاعبين؟', () => socket.emit('host:restart'));
+      const end = el('button', 'ghost', '🏁 إنهاء اللعبة');
+      end.onclick = () => ask('تنهي اللعبة وتعرض النتيجة النهائية؟', () => socket.emit('host:end'));
+      const fresh = el('button', 'ghost', '✨ لعبة جديدة');
+      fresh.onclick = newGame;
+      return el('div', 'controls', null, [restart, inGame ? end : null, fresh]);
     }
 
     const screens = {
@@ -55,15 +75,15 @@
         const qr = el('img');
         qr.src = info.qr;
         qr.alt = 'كود الدخول';
-        const start = el('button', null, 'ابدأ');
+        const start = el('button', 'primary', '🚀 ابدأ');
         start.disabled = s.players.length < s.minPlayers;
         start.onclick = () => socket.emit('host:start');
         return [
-          el('h1', null, 'مين أكتر واحد...؟ 🎉'),
+          el('h1', null, 'مين أكتر واحد...؟'),
           el('div', 'card join', null, [
             qr,
             el('div', 'join-info', null, [
-              el('p', 'center', 'صوّروا الكود بالموبايل، أو افتحوا اللينك ده:'),
+              el('p', 'center', '📱 صوّروا الكود بالموبايل، أو افتحوا اللينك ده:'),
               el('div', 'url', info.url),
               el('p', 'center', 'كود الأوضة'),
               el('div', 'code', info.code),
@@ -83,52 +103,67 @@
       question(s) {
         const voted = s.players.filter((p) => p.voted).length;
         return [
-          el('p', 'center muted', 'سؤال ' + s.number + ' من ' + s.total),
+          questionHeader(s),
           el('div', 'question', s.question),
           el('div', 'counter', 'صوّت ' + voted + ' من ' + s.players.length),
           el('div', 'card', null, [chips(s.players, true)]),
+          controls(true),
         ];
       },
 
       results(s) {
         const max = Math.max(...s.results.map((r) => r.count), 1);
-        const winners = s.results.filter((r) => r.winner).map((r) => r.name);
+        const winners = s.results.filter((r) => r.winner);
         const rows = s.results.map((r) => {
-          const fill = el('div', 'bar-fill ' + colors[r.name]);
+          const fill = el('div', 'bar-fill c' + r.avatar);
           fill.style.width = (r.count / max) * 100 + '%';
           return el('div', 'bar-row' + (r.winner ? ' winner' : ''), null, [
-            el('div', 'bar-name', (r.winner ? '👑 ' : '') + r.name),
+            el('div', 'bar-name', null, [avatar(r.avatar), el('span', null, r.name)]),
             el('div', 'bar-track', null, [fill]),
             el('div', 'bar-count', String(r.count)),
           ]);
         });
-        const next = el('button', null, s.number === s.total ? 'النتيجة النهائية' : 'التالي');
+        const next = el('button', 'primary', s.number === s.total ? '🏆 النتيجة النهائية' : 'التالي ⬅️');
         next.onclick = () => socket.emit('host:next');
         return [
-          el('p', 'center muted', 'سؤال ' + s.number + ' من ' + s.total),
-          el('div', 'question', s.question),
-          el('div', 'card', null, rows),
-          el('p', 'winner-line', winners.length > 1
-            ? 'تعادل بين: ' + winners.join(' و ')
-            : 'الفايز: ' + winners[0]),
-          next,
+          questionHeader(s),
+          el('div', 'question compact', s.question),
+          el('div', 'results-grid', null, [
+            el('div', null, null, [
+              el('div', 'winners', null, winners.map((w) =>
+                el('div', 'winner-card', null, [el('div', 'crown', '👑'), avatar(w.avatar, 'big'), el('div', null, w.name)]))),
+              winners.length
+                ? el('div', 'winner-title', (winners.length > 1 ? 'تعادل! اللقب: ' : 'اللقب: ') + s.title)
+                : null,
+              next,
+            ]),
+            el('div', 'card', null, rows),
+          ]),
+          controls(true),
         ];
       },
 
       final(s) {
-        const cards = s.summary.map((p) =>
-          el('div', 'card', null, [
-            el('div', 'summary-name', p.name),
-            el('div', 'summary-titles', p.titles.length
-              ? p.titles.join('، ')
-              : 'مكسبتش ألقاب المرة دي... بس إنت حبيب الكل ❤️'),
+        const sorted = [...s.summary].sort((a, b) => b.titles.length - a.titles.length);
+        const top = sorted.length ? sorted[0].titles.length : 0;
+        const champ = (p) => top > 0 && p.titles.length === top; // everyone tied for most titles
+        const cards = sorted.map((p) =>
+          el('div', 'card summary-card' + (champ(p) ? ' champ' : ''), null, [
+            avatar(p.avatar, 'big'),
+            el('div', 'summary-body', null, [
+              el('div', 'summary-name', (champ(p) ? '👑 ' : '') + p.name +
+                (p.titles.length ? ' (' + p.titles.length + ')' : '')),
+              p.titles.length
+                ? el('div', 'tags', null, p.titles.map((t) => el('span', 'tag', t)))
+                : el('div', null, 'مكسبتش ألقاب المرة دي... بس إنت حبيب الكل ❤️'),
+            ]),
           ]));
-        const again = el('button', null, 'لعبة جديدة');
-        again.onclick = () => {
-          sessionStorage.removeItem('hostCode');
-          location.reload();
-        };
-        return [el('h1', null, 'خلصت اللعبة 🏆'), el('p', 'center', 'الألقاب اللي كل واحد كسبها:'), ...cards, again];
+        return [
+          el('h1', null, '🏆 خلصت اللعبة'),
+          el('p', 'center', 'الألقاب اللي كل واحد كسبها:'),
+          ...cards,
+          controls(false),
+        ];
       },
     };
   </script>

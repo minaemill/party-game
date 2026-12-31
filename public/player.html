@@ -5,13 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>مين أكتر واحد...؟</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;700;900&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;700;900&family=Lalezar&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
   <div id="app"></div>
 
   <script src="/socket.io/socket.io.js"></script>
+  <script src="/common.js"></script>
   <script>
     const socket = io();
     const app = document.getElementById('app');
@@ -26,12 +27,9 @@
     let session = JSON.parse(localStorage.getItem('session') || 'null'); // { code, name }
     if (session && urlCode && session.code !== urlCode) session = null; // scanned a new room
 
-    function el(tag, cls, text, children) {
-      const node = document.createElement(tag);
-      if (cls) node.className = cls;
-      if (text != null) node.textContent = text;
-      for (const child of children || []) node.appendChild(child);
-      return node;
+    function forgetSession() {
+      session = null;
+      localStorage.removeItem('session');
     }
 
     function join(code, name) {
@@ -40,8 +38,7 @@
           session = { code, name };
           localStorage.setItem('session', JSON.stringify(session));
         } else {
-          session = null;
-          localStorage.removeItem('session');
+          forgetSession();
           showJoin(res.error, code, name);
         }
       });
@@ -55,16 +52,18 @@
       const nameInput = el('input');
       nameInput.maxLength = 20;
       nameInput.value = name || '';
-      const button = el('button', null, 'ادخل');
+      const button = el('button', null, '🎮 ادخل');
       button.onclick = () => join(codeInput.value.trim(), nameInput.value.trim());
-      app.replaceChildren(
-        el('h1', null, 'مين أكتر واحد...؟ 🎉'),
+      show(app, 'join', [
+        el('div', 'big-emoji', '🎉'),
+        el('h1', null, 'مين أكتر واحد...؟'),
         el('div', 'card', null, [
           el('label', null, 'كود الأوضة'), codeInput,
           el('label', null, 'اسمك'), nameInput,
           el('p', 'error', error || ''),
           button,
-        ]));
+        ]),
+      ]);
     }
 
     // (Re)join automatically whenever the connection comes back.
@@ -73,7 +72,27 @@
       else showJoin();
     });
 
-    socket.on('state', (s) => app.replaceChildren(...screens[s.phase](s)));
+    // We left, the host removed us, or the host closed the room.
+    socket.on('removed', (reason) => {
+      forgetSession();
+      const messages = { kicked: 'الهوست طلّعك من اللعبة', closed: 'اللعبة دي اتقفلت' };
+      showJoin(messages[reason] || '');
+    });
+
+    socket.on('state', (s) => {
+      const fresh = show(app, s.phase + s.number + s.voted, [me(s), ...screens[s.phase](s)]);
+      if (fresh && s.phase === 'final') confetti();
+    });
+
+    // Top strip: my character and name, and the exit button.
+    function me(s) {
+      const leave = el('button', 'ghost', 'خروج');
+      leave.onclick = () => ask('عايز تخرج من اللعبة؟', () => socket.emit('player:leave'));
+      return el('div', 'me', null, [
+        el('div', 'me-name', null, [avatar(s.avatar), el('span', null, s.name)]),
+        leave,
+      ]);
+    }
 
     const screens = {
       lobby: (s) => [
@@ -84,32 +103,36 @@
       ],
 
       question(s) {
-        const head = [
-          el('p', 'center muted', 'سؤال ' + s.number + ' من ' + s.total),
-          el('div', 'question', s.question),
-        ];
+        const head = [questionHeader(s), el('div', 'question', s.question)];
         if (s.voted) {
           return [...head, el('div', 'big-emoji', '✅'), el('p', 'center', 'صوتك وصل! مستنيين الباقي...')];
         }
-        const buttons = s.options.map((name, i) => {
-          const b = el('button', 'c' + (i % 6), name);
-          b.onclick = () => socket.emit('player:vote', name);
+        const buttons = s.options.map((o) => {
+          const b = el('button', 'vote c' + o.avatar, null, [avatar(o.avatar), el('span', null, o.name)]);
+          b.onclick = () => {
+            if (navigator.vibrate) navigator.vibrate(40);
+            socket.emit('player:vote', o.name);
+          };
           return b;
         });
         return [...head, ...buttons];
       },
 
       results: (s) => [
-        el('p', 'center muted', 'سؤال ' + s.number + ' من ' + s.total),
+        questionHeader(s),
         el('div', 'question', s.question),
         el('div', 'big-emoji', '👀'),
         el('p', 'center', 'بصّوا على الشاشة الكبيرة!'),
       ],
 
-      final: () => [
+      final: (s) => [
         el('div', 'big-emoji', '🎉'),
         el('h1', null, 'خلصت اللعبة'),
-        el('p', 'center', 'شكراً إنكم لعبتوا! شوفوا الألقاب على الشاشة الكبيرة.'),
+        el('div', 'card', null, s.myTitles.length
+          ? [el('h2', null, 'ألقابك (' + s.myTitles.length + '):'),
+             el('div', 'tags', null, s.myTitles.map((t) => el('span', 'tag', t)))]
+          : [el('p', 'center', 'مكسبتش ألقاب المرة دي... بس إنت حبيب الكل ❤️')]),
+        el('p', 'center muted', 'شوفوا باقي الألقاب على الشاشة الكبيرة.'),
       ],
     };
   </script>
