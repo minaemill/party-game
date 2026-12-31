@@ -10,7 +10,7 @@ const QRCode = require('qrcode');
 const questions = require('./questions.json');
 
 const PORT = process.env.PORT || 3000;
-const MIN_PLAYERS = 4;
+const MIN_PLAYERS = 3;
 const MAX_PLAYERS = 6;
 
 const app = express();
