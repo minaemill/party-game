@@ -12,6 +12,8 @@ const questions = require('./questions.json');
 const PORT = process.env.PORT || 3000;
 const MIN_PLAYERS = 3;
 const MAX_PLAYERS = 6;
+const LEVELS = ['easy', 'medium', 'hard']; // order the levels are played in
+const QUESTIONS_PER_LEVEL = 15; // random questions taken from each level per game
 
 const app = express();
 const server = http.createServer(app);
@@ -19,7 +21,7 @@ const io = new Server(server);
 
 app.use(express.static(path.join(__dirname, 'public'), { index: 'player.html' }));
 app.get('/ping', (req, res) => res.send('ok')); // keeps free hosts awake during a game
-app.get('/host',(req, res) => res.sendFile(path.join(__dirname, 'public', 'host.html')));
+app.get('/host', (req, res) => res.sendFile(path.join(__dirname, 'public', 'host.html')));
 
 // ---------- helpers ----------
 
@@ -58,6 +60,13 @@ function shuffle(list) {
   return a;
 }
 
+// Questions for one game: a random handful from each level, easy first and hard last.
+function pickQuestions() {
+  return LEVELS.flatMap((level) =>
+    shuffle(questions.filter((q) => q.level === level)).slice(0, QUESTIONS_PER_LEVEL)
+  );
+}
+
 // ---------- game state ----------
 
 const rooms = new Map(); // code -> room
@@ -70,15 +79,24 @@ function createRoom(hostSocketId) {
     code,
     hostSocketId,
     phase: 'lobby', // lobby | question | results | final
-    players: [], // { name, id, socketId, connected }
-    order: [], // shuffled questions
+    players: [], // { name, id, socketId, connected, avatar }
+    order: [], // questions of the current game
     qIndex: 0,
     votes: {}, // voter name -> voted name
-    results: [], // [{ name, count, winner }] for the current question
+    results: [], // [{ name, avatar, count, winner }] for the current question
     wins: {}, // player name -> [titles]
   };
   rooms.set(code, room);
   return room;
+}
+
+function startGame(room) {
+  room.order = pickQuestions();
+  room.qIndex = 0;
+  room.votes = {};
+  room.results = [];
+  room.wins = {};
+  room.phase = 'question';
 }
 
 // Send every screen its own view of the room. Votes are never sent before results.
@@ -90,21 +108,24 @@ function sync(room) {
     number: room.qIndex + 1,
     total: room.order.length,
     question: question ? question.text : null,
+    level: question ? question.level : null,
   };
 
   io.to(room.hostSocketId).emit('state', {
     ...base,
+    title: question ? question.title : null,
     minPlayers: MIN_PLAYERS,
     maxPlayers: MAX_PLAYERS,
     players: room.players.map((p) => ({
       name: p.name,
+      avatar: p.avatar,
       connected: p.connected,
       voted: p.name in room.votes,
     })),
     results: room.phase === 'results' ? room.results : [],
     summary:
       room.phase === 'final'
-        ? room.players.map((p) => ({ name: p.name, titles: room.wins[p.name] || [] }))
+        ? room.players.map((p) => ({ name: p.name, avatar: p.avatar, titles: room.wins[p.name] || [] }))
         : [],
   });
 
@@ -113,9 +134,12 @@ function sync(room) {
     io.to(p.socketId).emit('state', {
       ...base,
       name: p.name,
+      avatar: p.avatar,
       playerCount: room.players.length,
-      options: room.players.filter((o) => o.name !== p.name).map((o) => o.name), // never yourself
+      // never yourself
+      options: room.players.filter((o) => o.name !== p.name).map((o) => ({ name: o.name, avatar: o.avatar })),
       voted: p.name in room.votes,
+      myTitles: room.phase === 'final' ? room.wins[p.name] || [] : [],
     });
   }
 }
@@ -128,7 +152,7 @@ function finishQuestion(room) {
   const title = room.order[room.qIndex].title;
 
   room.results = room.players
-    .map((p) => ({ name: p.name, count: counts[p.name], winner: counts[p.name] === max }))
+    .map((p) => ({ name: p.name, avatar: p.avatar, count: counts[p.name], winner: counts[p.name] === max }))
     .sort((a, b) => b.count - a.count);
   for (const r of room.results) {
     if (r.winner) (room.wins[r.name] = room.wins[r.name] || []).push(title); // ties: all win
@@ -136,9 +160,40 @@ function finishQuestion(room) {
   room.phase = 'results';
 }
 
+function finishIfAllVoted(room) {
+  if (room.players.every((p) => p.name in room.votes)) finishQuestion(room);
+}
+
+// Take a player out of the room (they left, or the host removed them).
+function removePlayer(room, player, reason) {
+  room.players = room.players.filter((p) => p !== player);
+  delete room.wins[player.name];
+  const socket = io.sockets.sockets.get(player.socketId);
+  if (socket) {
+    socket.data.code = null;
+    socket.emit('removed', reason);
+  }
+  if (room.phase === 'lobby' || room.phase === 'final') return;
+
+  // Mid-game: drop their vote, and votes for them (those players vote again).
+  delete room.votes[player.name];
+  for (const [voter, target] of Object.entries(room.votes)) {
+    if (target === player.name) delete room.votes[voter];
+  }
+  room.results = room.results.filter((r) => r.name !== player.name);
+  if (room.players.length < 2) room.phase = 'final'; // nobody left to vote for
+  else if (room.phase === 'question') finishIfAllVoted(room);
+}
+
 // ---------- sockets ----------
 
 io.on('connection', (socket) => {
+  // The room this socket hosts, or null.
+  const hostRoom = () => {
+    const room = rooms.get(socket.data.code);
+    return room && room.hostSocketId === socket.id ? room : null;
+  };
+
   // Host creates a room, or re-attaches to its room after a refresh.
   socket.on('host:create', async (data, ack) => {
     if (typeof ack !== 'function') return;
@@ -176,7 +231,10 @@ io.on('connection', (socket) => {
     } else {
       if (room.phase !== 'lobby') return ack({ ok: false, error: 'اللعبة بدأت خلاص' });
       if (room.players.length >= MAX_PLAYERS) return ack({ ok: false, error: 'الأوضة كاملة' });
-      player = { name, id, socketId: socket.id, connected: true };
+      // First free avatar slot, so every player keeps a distinct colour and character.
+      let avatar = 0;
+      while (room.players.some((p) => p.avatar === avatar)) avatar++;
+      player = { name, id, socketId: socket.id, connected: true, avatar };
       room.players.push(player);
     }
     socket.data.role = 'player';
@@ -185,18 +243,11 @@ io.on('connection', (socket) => {
     sync(room);
   });
 
-  socket.on('host:start', (ack) => {
+  socket.on('player:leave', () => {
     const room = rooms.get(socket.data.code);
-    if (!room || room.hostSocketId !== socket.id || room.phase !== 'lobby') return;
-    if (room.players.length < MIN_PLAYERS) {
-      if (typeof ack === 'function') ack({ ok: false });
-      return;
-    }
-    room.order = shuffle(questions);
-    room.qIndex = 0;
-    room.votes = {};
-    room.wins = {};
-    room.phase = 'question';
+    const player = room && room.players.find((p) => p.socketId === socket.id);
+    if (!player) return;
+    removePlayer(room, player, 'left');
     sync(room);
   });
 
@@ -209,13 +260,20 @@ io.on('connection', (socket) => {
     if (!room.players.some((p) => p.name === target)) return;
 
     room.votes[player.name] = target;
-    if (Object.keys(room.votes).length === room.players.length) finishQuestion(room);
+    finishIfAllVoted(room);
+    sync(room);
+  });
+
+  socket.on('host:start', () => {
+    const room = hostRoom();
+    if (!room || room.phase !== 'lobby' || room.players.length < MIN_PLAYERS) return;
+    startGame(room);
     sync(room);
   });
 
   socket.on('host:next', () => {
-    const room = rooms.get(socket.data.code);
-    if (!room || room.hostSocketId !== socket.id || room.phase !== 'results') return;
+    const room = hostRoom();
+    if (!room || room.phase !== 'results') return;
     if (room.qIndex + 1 >= room.order.length) {
       room.phase = 'final';
     } else {
@@ -224,6 +282,43 @@ io.on('connection', (socket) => {
       room.phase = 'question';
     }
     sync(room);
+  });
+
+  // Host removes a player (for example someone who left the party mid-game).
+  socket.on('host:kick', (name) => {
+    const room = hostRoom();
+    const player = room && room.players.find((p) => p.name === name);
+    if (!player) return;
+    removePlayer(room, player, 'kicked');
+    sync(room);
+  });
+
+  // Host jumps straight to the final summary.
+  socket.on('host:end', () => {
+    const room = hostRoom();
+    if (!room || (room.phase !== 'question' && room.phase !== 'results')) return;
+    room.phase = 'final';
+    sync(room);
+  });
+
+  // Host restarts with the same players and fresh questions.
+  socket.on('host:restart', () => {
+    const room = hostRoom();
+    if (!room || room.phase === 'lobby') return;
+    if (room.players.length >= MIN_PLAYERS) startGame(room);
+    else room.phase = 'lobby'; // not enough players left: wait for more
+    sync(room);
+  });
+
+  // Host closes this room (to open a brand new one). Players go back to the join screen.
+  socket.on('host:close', (ack) => {
+    const room = hostRoom();
+    if (room) {
+      for (const p of [...room.players]) removePlayer(room, p, 'closed');
+      rooms.delete(room.code);
+      socket.data.code = null;
+    }
+    if (typeof ack === 'function') ack();
   });
 
   socket.on('disconnect', () => {
